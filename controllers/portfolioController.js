@@ -1,5 +1,9 @@
 const PortfolioItem = require('../models/PortfolioItem');
 
+// Строка со ссылками через запятую -> массив
+const parseImages = (images) =>
+    String(images || '').split(',').map((img) => img.trim()).filter(Boolean);
+
 // Получить все элементы портфолио для страницы портфолио
 exports.getAllItems = async (req, res) => {
     try {
@@ -32,15 +36,11 @@ exports.getAllItemsForHomePage = async (req, res) => {
 // Добавить новый элемент в портфолио
 exports.addItem = async (req, res) => {
     try {
-        if (!req.session.user || req.session.user.role !== 'admin') {
-            return res.status(403).send('Доступ запрещен');
-        }
-
         const { title, description, images } = req.body;
         const newItem = new PortfolioItem({
             title,
             description,
-            images: images.split(',').map((img) => img.trim()),
+            images: parseImages(images),
         });
         await newItem.save();
         res.redirect('/portfolio');
@@ -50,13 +50,38 @@ exports.addItem = async (req, res) => {
     }
 };
 
+// Форма редактирования
+exports.showEditForm = async (req, res) => {
+    try {
+        const item = await PortfolioItem.findById(req.params.id);
+        if (!item) return res.status(404).send('Элемент не найден');
+        res.render('edit', { item });
+    } catch (error) {
+        console.error('Ошибка открытия элемента:', error.message || error);
+        res.status(500).send('Ошибка сервера');
+    }
+};
+
+// Сохранить изменения элемента
+exports.updateItem = async (req, res) => {
+    try {
+        const { title, description, images } = req.body;
+        const item = await PortfolioItem.findByIdAndUpdate(
+            req.params.id,
+            { title, description, images: parseImages(images), updatedAt: new Date() },
+            { runValidators: true }
+        );
+        if (!item) return res.status(404).send('Элемент не найден');
+        res.redirect('/portfolio');
+    } catch (error) {
+        console.error('Ошибка при изменении элемента:', error.message || error);
+        res.status(500).send('Ошибка при изменении');
+    }
+};
+
 // Удалить элемент из портфолио
 exports.deleteItem = async (req, res) => {
     try {
-        if (!req.session.user || req.session.user.role !== 'admin') {
-            return res.status(403).send('Доступ запрещен');
-        }
-
         const { id } = req.params;
         await PortfolioItem.findByIdAndDelete(id);
         res.redirect('/portfolio');

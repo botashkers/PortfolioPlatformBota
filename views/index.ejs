@@ -14,8 +14,15 @@
         <a href="/" class="text-white text-decoration-none">Главная</a>
         <div>
             
-            <a href="/auth/login" class="btn btn-outline-light btn-sm">Вход</a>
-            <a href="/auth/register" class="btn btn-outline-light btn-sm">Регистрация</a>
+            <% if (user) { %>
+                <form action="/auth/logout" method="POST" class="d-inline">
+                    <a href="/portfolio" class="btn btn-outline-light btn-sm">Портфолио</a>
+                    <button type="submit" class="btn btn-outline-light btn-sm">Выход</button>
+                </form>
+                <% } else { %>
+                <a href="/auth/login" class="btn btn-outline-light btn-sm">Вход</a>
+                <a href="/auth/register" class="btn btn-outline-light btn-sm">Регистрация</a>
+                <% } %>
         </div>
     </nav>
 </header>

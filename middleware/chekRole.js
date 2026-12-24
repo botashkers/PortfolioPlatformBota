@@ -1,26 +1,27 @@
-// middlewares/checkRole.js
-exports.isAdmin = (req, res, next) => {
-    if (!req.session.userId) {
+const User = require('../models/user');
+
+// Пускает дальше только пользователей с одной из указанных ролей
+const requireRole = (...roles) => async (req, res, next) => {
+    if (!req.session.user) {
         return res.redirect('/auth/login');
     }
 
-    User.findById(req.session.userId, (err, user) => {
-        if (err || !user || user.role !== 'admin') {
+    try {
+        const user = await User.findById(req.session.user.id);
+        if (!user || !roles.includes(user.role)) {
             return res.status(403).send('Доступ запрещен');
         }
         next();
-    });
-};
-
-exports.isEditorOrAdmin = (req, res, next) => {
-    if (!req.session.userId) {
-        return res.redirect('/auth/login');
+    } catch (err) {
+        console.error('Ошибка проверки роли:', err.message);
+        res.status(500).send('Ошибка сервера');
     }
-
-    User.findById(req.session.userId, (err, user) => {
-        if (err || !user || (user.role !== 'admin' && user.role !== 'editor')) {
-            return res.status(403).send('Доступ запрещен');
-        }
-        next();
-    });
 };
+
+exports.isAuthenticated = (req, res, next) => {
+    if (!req.session.user) return res.redirect('/auth/login');
+    next();
+};
+
+exports.isAdmin = requireRole('admin');
+exports.isEditorOrAdmin = requireRole('admin', 'editor');

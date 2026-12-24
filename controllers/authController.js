@@ -4,80 +4,79 @@ const nodemailer = require('nodemailer');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
 
-// Настройка транспортера
-const transporter = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465, // или 587, если используется STARTTLS
-    secure: true, // true для порта 465, false для 587
-    auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-    },
-});
-
-
-
-// Функция отправки письма
+// Отправка приветственного письма. Работает, если в .env заданы EMAIL_USER и EMAIL_PASS
+// и имя пользователя похоже на email.
 const sendWelcomeEmail = async (to, firstName) => {
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS || !to.includes('@')) return;
+
     try {
+        const transporter = nodemailer.createTransport({
+            host: 'smtp.gmail.com',
+            port: 465,
+            secure: true,
+            auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
+        });
         await transporter.sendMail({
             from: `"Платформа портфолио" <${process.env.EMAIL_USER}>`,
             to,
             subject: 'Добро пожаловать на платформу портфолио!',
-            text: `Здравствуйте, ${firstName}! Добро пожаловать на платформу.`,
+            text: `Здравствуйте, ${firstName || to}! Добро пожаловать на платформу.`,
         });
-        console.log('Письмо успешно отправлено');
     } catch (error) {
-        console.error('Ошибка отправки письма:', error);
+        console.error('Ошибка отправки письма:', error.message);
     }
 };
+
+// Новая сессия при входе, чтобы старый идентификатор нельзя было использовать повторно
+const startSession = (req, user) =>
+    new Promise((resolve, reject) => {
+        req.session.regenerate((err) => {
+            if (err) return reject(err);
+            req.session.user = { id: user._id.toString(), role: user.role };
+            resolve();
+        });
+    });
 
 // Регистрация пользователя
 exports.register = async (req, res) => {
     try {
         const { username, password, firstName, lastName, age, gender } = req.body;
-        const hashedPassword = await bcrypt.hash(password, 10);
-        console.log('Hashed password:', hashedPassword); // Добавьте отладку здесь
+        if (typeof username !== 'string' || typeof password !== 'string' || username.length < 3 || !password) {
+            return res.status(400).send('Укажите имя пользователя (от 3 символов) и пароль');
+        }
+        if (await User.findOne({ username })) {
+            return res.status(409).send('Такой пользователь уже существует');
+        }
 
         const user = new User({
             username,
-            password: hashedPassword,
+            password: await bcrypt.hash(password, 10),
             firstName,
             lastName,
-            age,
+            age: age || undefined,
             gender,
         });
         await user.save();
-        const savedUser = await User.findOne({ username });
-        console.log('Хешированный пароль (сохранённый):', savedUser.password);
-        console.log('Хешированный пароль (в памяти):', hashedPassword);
 
-
-        req.session.user = { id: user._id, role: user.role }; // Сохранение пользователя в сессии
+        await startSession(req, user);
+        sendWelcomeEmail(username, firstName);
         res.redirect('/auth/2fa');
     } catch (err) {
-        console.error('Ошибка регистрации:', err);
+        console.error('Ошибка регистрации:', err.message);
         res.status(500).send('Ошибка регистрации');
     }
 };
-
 
 // Логин пользователя
 exports.login = async (req, res) => {
     try {
         const { username, password, twoFactorAuth } = req.body;
-        const user = await User.findOne({ username });
-
-        if (!user) {
-            console.log('Пользователь не найден');
-            return res.status(401).send('Неверное имя пользователя или пароль');
+        if (typeof username !== 'string' || typeof password !== 'string') {
+            return res.status(400).send('Укажите имя пользователя и пароль');
         }
 
-        const isPasswordValid = await bcrypt.compare(password, user.password);
-        console.log('User:', user); // Отладка: Проверка найденного пользователя
-        console.log('Password check:', password, user.password); // Отладка: Результат проверки пароля
-
-        if (!isPasswordValid) {
+        const user = await User.findOne({ username });
+        if (!user || !(await bcrypt.compare(password, user.password))) {
             return res.status(401).send('Неверное имя пользователя или пароль');
         }
 
@@ -85,36 +84,56 @@ exports.login = async (req, res) => {
             const verified = speakeasy.totp.verify({
                 secret: user.twoFactorAuth,
                 encoding: 'base32',
-                token: twoFactorAuth,
+                token: String(twoFactorAuth || ''),
             });
             if (!verified) return res.status(401).send('Неверный 2FA код');
         }
-        req.session.user = { id: user._id, role: user.role };
-        console.log('gay');
+
+        await startSession(req, user);
         res.redirect('/portfolio');
     } catch (err) {
-        console.error('Ошибка входа:', err);
+        console.error('Ошибка входа:', err.message);
         res.status(500).send('Ошибка входа');
     }
 };
 
+// Выход
+exports.logout = (req, res) => {
+    req.session.destroy(() => res.redirect('/'));
+};
 
-// Генерация 2FA
+// Генерация QR-кода. 2FA включится только после проверки первого кода
 exports.generate2FA = async (req, res) => {
     try {
-        if (!req.session || !req.session.user) return res.status(401).send('Пользователь не авторизован');
-
-        const user = await User.findById(req.session.user.id);
-        if (!user) return res.status(404).send('Пользователь не найден');
-
-        const secret = speakeasy.generateSecret({ length: 20 });
-        user.twoFactorAuth = secret.base32;
-        await user.save();
+        const secret = speakeasy.generateSecret({ name: 'PortfolioPlatform' });
+        req.session.pending2FA = secret.base32;
 
         const qrCodeUrl = await qrcode.toDataURL(secret.otpauth_url);
         res.render('qrcode', { qrCodeUrl });
     } catch (err) {
-        console.error('Ошибка генерации 2FA:', err);
+        console.error('Ошибка генерации 2FA:', err.message);
         res.status(500).send('Ошибка генерации 2FA');
+    }
+};
+
+// Проверка первого кода и включение 2FA
+exports.confirm2FA = async (req, res) => {
+    try {
+        const secret = req.session.pending2FA;
+        if (!secret) return res.redirect('/auth/2fa');
+
+        const verified = speakeasy.totp.verify({
+            secret,
+            encoding: 'base32',
+            token: String(req.body.token || ''),
+        });
+        if (!verified) return res.status(400).send('Неверный код. Вернитесь назад и попробуйте ещё раз');
+
+        await User.findByIdAndUpdate(req.session.user.id, { twoFactorAuth: secret });
+        delete req.session.pending2FA;
+        res.redirect('/portfolio');
+    } catch (err) {
+        console.error('Ошибка включения 2FA:', err.message);
+        res.status(500).send('Ошибка включения 2FA');
     }
 };

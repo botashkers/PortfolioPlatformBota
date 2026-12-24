@@ -13,8 +13,15 @@
         <nav class="container d-flex justify-content-between">
             <a href="/" class="text-white text-decoration-none">Главная</a>
             <div>
+                <% if (user) { %>
+                <form action="/auth/logout" method="POST" class="d-inline">
+                    <a href="/portfolio" class="btn btn-outline-light btn-sm">Портфолио</a>
+                    <button type="submit" class="btn btn-outline-light btn-sm">Выход</button>
+                </form>
+                <% } else { %>
                 <a href="/auth/login" class="btn btn-outline-light btn-sm">Вход</a>
                 <a href="/auth/register" class="btn btn-outline-light btn-sm">Регистрация</a>
+                <% } %>
             </div>
         </nav>
     </header>
@@ -50,12 +57,12 @@
         <div class="portfolio-items">
             <% items.forEach(item => { %>
                 <div class="portfolio-item">
-                    <img src="<%= item.images[0] || 'default-image.jpg' %>" alt="<%= item.title %>">
+                    <% if (item.images[0]) { %><img src="<%= item.images[0] %>" alt="<%= item.title %>"><% } %>
                     <h3><%= item.title %></h3>
                     <p><%= item.description %></p>
                     <% if (user && user.role === 'admin') { %>
                     <div class="d-flex justify-content-between">
-                        <button class="btn btn-warning btn-sm">Редактировать</button>
+                        <a href="/portfolio/edit/<%= item._id %>" class="btn btn-warning btn-sm">Редактировать</a>
                         <form action="/portfolio/delete/<%= item._id %>" method="POST">
                             <button type="submit" class="btn btn-danger btn-sm">Удалить</button>
                         </form>
